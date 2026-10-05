@@ -41,6 +41,72 @@ logging.basicConfig(
 log = logging.getLogger(__name__)
 
 
+# --- DNS de reserva -----------------------------------------------------------
+# O PC do plantao tem um unico DNS (10.0.0.89) e perde a resolucao de nomes de
+# tempos em tempos. Guardamos o ultimo IP que funcionou para cada nome e, se o
+# DNS falhar, usamos esse IP. O nome segue no TLS (SNI) e no certificado.
+import socket as _socket
+
+_DNS_CACHE_ARQ = os.path.join(_DIR, ".dns_cache.json")
+_getaddrinfo_original = _socket.getaddrinfo
+try:
+    with open(_DNS_CACHE_ARQ, encoding="utf-8") as _f:
+        _dns_cache = _json.load(_f)
+except Exception:
+    _dns_cache = {}
+_dns_estado = {"falha_desde": None, "ultimo_flush": 0.0}
+
+
+def _eh_ip(host):
+    return isinstance(host, str) and host.replace(".", "").isdigit()
+
+
+def _getaddrinfo_com_reserva(host, port, *args, **kwargs):
+    try:
+        res = _getaddrinfo_original(host, port, *args, **kwargs)
+    except _socket.gaierror:
+        if not isinstance(host, str) or _eh_ip(host) or host == "localhost":
+            raise
+        agora = time.time()
+        if _dns_estado["falha_desde"] is None:
+            _dns_estado["falha_desde"] = agora
+        if (agora - _dns_estado["falha_desde"] > 300
+                and agora - _dns_estado["ultimo_flush"] > 600):
+            _dns_estado["ultimo_flush"] = agora
+            try:
+                import subprocess as _sp
+                _sp.run(["ipconfig", "/flushdns"], capture_output=True, timeout=15)
+                logging.getLogger(__name__).warning(
+                    "DNS sem resposta ha mais de 5 min - executado ipconfig /flushdns")
+            except Exception:
+                pass
+        ips = _dns_cache.get(host)
+        if not ips:
+            raise
+        try:
+            porta = int(port)
+        except (TypeError, ValueError):
+            porta = 443
+        logging.getLogger(__name__).warning(
+            f"DNS falhou para {host} - usando IP guardado {ips[0]}")
+        return [(_socket.AF_INET, _socket.SOCK_STREAM, _socket.IPPROTO_TCP, "", (ip, porta))
+                for ip in ips]
+    _dns_estado["falha_desde"] = None
+    if isinstance(host, str) and not _eh_ip(host) and host != "localhost":
+        ips = sorted({r[4][0] for r in res if r[0] == _socket.AF_INET})
+        if ips and _dns_cache.get(host) != ips:
+            _dns_cache[host] = ips
+            try:
+                with open(_DNS_CACHE_ARQ, "w", encoding="utf-8") as _f:
+                    _json.dump(_dns_cache, _f)
+            except Exception:
+                pass
+    return res
+
+
+_socket.getaddrinfo = _getaddrinfo_com_reserva
+
+
 def _registrar_erro_fatal(tipo, valor, tb, onde="processo"):
     texto = "".join(_traceback.format_exception(tipo, valor, tb))
     try:
