@@ -490,13 +490,18 @@ export default function PanelPage() {
 
           // O painel le por sensor_id; o coletor manda battery_voltage e aqui
           // o sensor se chama battery.
-          const valores: Record<string, number> = { ...brutas };
-          if (brutas.battery_voltage != null) valores.battery = brutas.battery_voltage;
+          
+         const valores: Record<string, number> = { ...brutas };
+if (brutas.battery_voltage != null) valores.battery = brutas.battery_voltage;
 
-          const mapa: Record<string, any> = {};
-          for (const [sensor, value] of Object.entries(valores)) {
-            mapa[sensor] = { sensor_id: sensor, value, timestamp: quando };
-          }
+const mapa: Record<string, any> = {};
+for (const [sensor, value] of Object.entries(valores)) {
+  mapa[sensor] = { sensor_id: sensor, value, timestamp: quando };
+}
+// dse_flex e um array — nao entra no loop de number acima
+if (Array.isArray((brutas as any).dse_flex)) {
+  mapa["dse_flex"] = { sensor_id: "dse_flex", value: (brutas as any).dse_flex, timestamp: quando };
+} 
 
           setLatest(prev => ({
             ...prev,
