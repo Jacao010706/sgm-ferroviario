@@ -641,17 +641,30 @@ export default function PanelPage() {
       </div>
       {(()=>{
         const agora = Date.now();
-        const vivos = Array.from(new Map(alerts.filter((al)=>{
-          if (!al.metric_name) return true;
-          const s = latest[al.asset_id];
-          if (!s) return true;
-          const v = s[al.metric_name]?.value;
-          if (v==null) return true;
-          if (al.metric_name==="fuel_level") return v < (al.threshold??50);
-          if (al.metric_name==="temperature") return v > (al.threshold??80);
-          if (al.metric_name==="battery_voltage") return v < (al.threshold??11);
-          return true;
-        }).map((a)=>[a.title,a])).values());
+       const vivos = Array.from(new Map(alerts.filter((al)=>{
+  // Alarmes com sensor: some quando o valor normalizar
+  if (al.metric_name) {
+    const s = latest[al.asset_id];
+    if (!s) return true;
+    const v = s[al.metric_name]?.value;
+    if (v==null) return true;
+    if (al.metric_name==="fuel_level") return v < (al.threshold??50);
+    if (al.metric_name==="temperature") return v > (al.threshold??80);
+    if (al.metric_name==="battery_voltage") return v < (al.threshold??11);
+    return true;
+  }
+  // Alarmes STEMAC sem sensor (bits Modbus): some se o gerador
+  // voltou a ter comunicacao normal e o alerta tem mais de 10 minutos
+  const assetLatest = latest[al.asset_id];
+  const timestamps = assetLatest
+    ? Object.values(assetLatest).map((r:any)=>new Date(r.timestamp+"Z").getTime()).filter((t:number)=>!isNaN(t))
+    : [];
+  const lastReading = timestamps.length > 0 ? Math.max(...timestamps) : null;
+  const temComunicacao = lastReading !== null && (agora - lastReading) < 10*60*1000;
+  const idadeAlerta = agora - new Date(al.triggered_at+"Z").getTime();
+  if (temComunicacao && idadeAlerta > 10*60*1000) return false;
+  return true;
+}).map((a)=>[a.title,a])).values());
         if (!vivos.length) return null;
         return (
           <div className="mx-2 mb-2 rounded border border-red-900" style={{background:'#0a0000',maxHeight:'160px',overflowY:'auto'}}>
