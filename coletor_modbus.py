@@ -265,7 +265,12 @@ STEMAC_ALARMS = {
     (1, 4):  "Pressao Baixa do Oleo",
     (1, 5):  "Emergencia Acionada",
     (1, 6):  "Falha na Partida do GMG",
-    (6, 9):  "Nivel Baixo Combustivel",
+    # reg 6 bits 9/10 conferidos ao vivo com STEMAC View em 14/12/2026:
+    # bit 9 ligado no Aeroporto com "Nivel ALTO de Combustivel",
+    # bit 10 ligado no Niteroi com "Nivel BAIXO de Combustivel".
+    # Bit 11 ("Nivel Super Baixo") ainda nao verificado.
+    # (6, 9):  "Nivel Alto Combustivel - tanque cheio, nao e falha, nao alertar",
+    (6, 10): "Nivel Baixo Combustivel",
     (6, 11): "Nivel Super Baixo Combustivel",
     (7, 5):  "Alta Temperatura Mancal",
     (7, 8):  "Falha Fluxo Agua",
