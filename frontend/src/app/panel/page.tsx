@@ -7,7 +7,10 @@ const DSE_IMAGE = "data:image/png;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/4gHYSUNDX1B
 
 // Quarto estado do card: gerador que nao pode partir (falha ou parada de
 // emergencia). Alem da cor, o card usa borda tracejada e o texto INDISPONIVEL.
-const COR_INDISPONIVEL = "#c084fc";
+// Violeta saturado para aparecer em TV de parede; nada de magenta/rosa, que
+// confundiria com as torres dos cards (#ff3399).
+const COR_INDISPONIVEL = "#a855f7";
+const COR_INDISPONIVEL_FUNDO = "rgba(168,85,247,0.14)";
 
 function GeneratorSVG({ mode, fuelLevel, gridVoltage, voltageL1, running, temp, battery, noComm: noCommLeitura, indisponivel }: { mode: any, fuelLevel: any, gridVoltage: any, voltageL1: any, running: boolean, temp: any, battery: any, noComm?: boolean, indisponivel?: boolean }) {
   // Indisponivel desenha as chaves como sem comunicacao (ambas abertas).
@@ -19,7 +22,7 @@ function GeneratorSVG({ mode, fuelLevel, gridVoltage, voltageL1, running, temp, 
     <svg viewBox="0 0 200 300" xmlns="http://www.w3.org/2000/svg" width="100%" height="100%">
       <rect width="200" height="280" fill="#0a0a0a" rx="4"/>
       {/* Imagem do gerador (mantém posição original; a parte de cima sera mascarada) */}
-      <image href={DSE_IMAGE} x="5" y="2" width="190" height="210" style={{filter: noComm ? "grayscale(1) brightness(0.55) contrast(0.9)" : running ? "hue-rotate(200deg) saturate(2) brightness(1.3)" : "saturate(0.6) brightness(0.7)"}}/>
+      <image href={DSE_IMAGE} x="5" y="2" width="190" height="210" style={{filter: indisponivel ? "saturate(0.6) brightness(0.7)" : noComm ? "grayscale(1) brightness(0.55) contrast(0.9)" : running ? "hue-rotate(200deg) saturate(2) brightness(1.3)" : "saturate(0.6) brightness(0.7)"}}/>
       {/* Mascara cobrindo a torre/linha/chave originais da imagem (substituidas por SVG vetorial abaixo) */}
       <rect x="5" y="2" width="190" height="150" fill="#0a0a0a"/>
       {/* Torre da rede (SVG vetorial) */}
@@ -56,6 +59,13 @@ function GeneratorSVG({ mode, fuelLevel, gridVoltage, voltageL1, running, temp, 
         );
       })()}
       <line x1="43" y1="134" x2="43" y2="150" stroke={running&&!noComm?color:"#444"} strokeWidth="1.5"/>
+      {/* Selo INDISPONIVEL no espaco vazio a direita das chaves, legivel de longe */}
+      {indisponivel && (
+        <g>
+          <rect x="62" y="64" width="132" height="40" rx="7" fill={COR_INDISPONIVEL}/>
+          <text x="128" y="84" textAnchor="middle" dominantBaseline="central" fill="#ffffff" fontSize="20" fontWeight="bold" fontFamily="monospace" textLength="122" lengthAdjust="spacingAndGlyphs">INDISPONIVEL</text>
+        </g>
+      )}
       <rect x="1" y="210" width="198" height="1" fill={color} opacity="0.4"/>
       <rect x="10" y="216" width="180" height="12" fill="#0a1530" stroke={color} strokeWidth="0.8" rx="3"/>
       <rect x="11" y="217" width={Math.max(0,Math.min(178,178*fuel/100))} height="10" fill={fuelColor} rx="2" opacity="0.9"/>
@@ -94,7 +104,7 @@ function DetailPanel({ station, asset, vals, onClose, onCommand, cmdLoading, cmd
         style={{ background: "#080808" }} onClick={e => e.stopPropagation()}>
         {indisponivel && (
           <div className="mb-3 rounded px-3 py-2 text-xs font-bold"
-            style={{ background: "#1a0d24", border: `1px dashed ${COR_INDISPONIVEL}`, color: COR_INDISPONIVEL }}>
+            style={{ background: COR_INDISPONIVEL_FUNDO, border: `1px dashed ${COR_INDISPONIVEL}`, color: COR_INDISPONIVEL }}>
             INDISPONIVEL: {motivoIndisponivel}
           </div>
         )}
@@ -585,7 +595,7 @@ if (Array.isArray((brutas as any).dse_flex)) {
           <span className="flex items-center gap-2" style={{fontSize:"9px",color:"#666"}}>
             {([["#4488ff","PARADO","solid"],["#ff3333","OPERANDO","solid"],["#ffd700","SEM SINAL","solid"],[COR_INDISPONIVEL,"INDISPONIVEL","dashed"]] as [string,string,string][]).map(([cor,rotulo,borda])=>(
               <span key={rotulo} className="flex items-center gap-1">
-                <span className="inline-block rounded-sm" style={{width:8,height:8,border:`1px ${borda} ${cor}`,background:`${cor}55`}}/>
+                <span className="inline-block rounded-sm" style={{width:8,height:8,border:`1px ${borda} ${cor}`,background:cor===COR_INDISPONIVEL?cor:`${cor}55`}}/>
                 <span style={{color:cor,opacity:0.8}}>{rotulo}</span>
               </span>
             ))}
@@ -648,7 +658,9 @@ if (Array.isArray((brutas as any).dse_flex)) {
               const typeLabel=isStemac?"STEMAC":"DSE";
               return (
                 <div key={station.code} className="flex flex-col rounded cursor-pointer transition-all hover:brightness-125"
-                  style={{border:`1px ${indisponivel?"dashed":"solid"} ${borderColor}`,background:"#0a0a0a"}}
+                  style={indisponivel
+                    ? {border:`3px dashed ${COR_INDISPONIVEL}`,background:COR_INDISPONIVEL_FUNDO,boxShadow:"0 0 14px rgba(168,85,247,0.55)"}
+                    : {border:`1px solid ${borderColor}`,background:"#0a0a0a"}}
                   onClick={()=>setSelected({station,asset})}>
                   <div className="flex items-center justify-between px-2 py-1" style={{background:"#0f0f0f",borderBottom:`1px solid ${borderColor}33`}}>
                     <div className="flex items-center gap-1">
@@ -656,7 +668,7 @@ if (Array.isArray((brutas as any).dse_flex)) {
                       <span className="font-bold" style={{color:typeColor,fontSize:"8px",opacity:0.85}}>{typeLabel}</span>
                     </div>
                     <span className="text-xs" style={{color:borderColor,fontSize:"9px"}}>{mode===1?"AUTO":mode===0?"MAN":"---"}</span>
-                    <div className="w-2 h-2 rounded-full" style={{background:borderColor}}/>
+                    <div className={`w-2 h-2 rounded-full${indisponivel?" animate-pulse":""}`} style={{background:borderColor}}/>
                   </div>
                   <div className="flex items-center justify-center p-1" style={{height:"calc(100% - 48px)"}}>
                     <GeneratorSVG mode={mode} fuelLevel={fuel} gridVoltage={gridV} voltageL1={voltL1} running={running} temp={temp} battery={battery} noComm={noComm} indisponivel={indisponivel}/>
