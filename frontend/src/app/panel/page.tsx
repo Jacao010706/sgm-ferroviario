@@ -507,7 +507,26 @@ export default function PanelPage() {
           readings[asset.id] = latestMap;
         } catch { readings[asset.id] = {}; }
       }));
-      setLatest(readings);
+      // A API nao devolve dse_di, dse_flex nem external_tank (so vem pelo
+      // Realtime). Sem preservar, somem a cada poll e o INDISPONIVEL do DSE
+      // pisca. Preserva so essas chaves, so se a API nao as trouxe e se
+      // chegaram ha menos de 5 min; mais velhas que isso sao descartadas.
+      setLatest(prev => {
+        const agora = Date.now();
+        const novo: Record<string, Record<string, any>> = {};
+        for (const [id, daApi] of Object.entries(readings)) {
+          const anterior = prev[id] ?? {};
+          const preservadas: Record<string, any> = {};
+          for (const k of ["dse_di", "dse_flex", "external_tank"]) {
+            const r = anterior[k];
+            if (daApi[k] == null && typeof r?.recebidoEm === "number" && agora - r.recebidoEm < 5 * 60 * 1000) {
+              preservadas[k] = r;
+            }
+          }
+          novo[id] = { ...daApi, ...preservadas };
+        }
+        return novo;
+      });
       setLastUpdate(new Date().toLocaleTimeString("pt-BR"));
       try {
         const al = await api.get("/alerts/", { params: { status: "active", limit: 100 } });
@@ -585,6 +604,11 @@ for (const [sensor, value] of Object.entries(valores)) {
 if (Array.isArray((brutas as any).dse_flex)) {
   mapa["dse_flex"] = { sensor_id: "dse_flex", value: (brutas as any).dse_flex, timestamp: quando };
 } 
+// Estas chaves so chegam pelo Realtime (o poll nao as traz). recebidoEm diz
+// ao loadAll por quanto tempo ainda pode preserva-las.
+for (const k of ["dse_di", "dse_flex", "external_tank"]) {
+  if (mapa[k]) mapa[k] = { ...mapa[k], recebidoEm: Date.now() };
+}
 
           setLatest(prev => ({
             ...prev,
