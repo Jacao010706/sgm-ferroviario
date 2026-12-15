@@ -81,7 +81,7 @@ function GeneratorSVG({ mode, fuelLevel, gridVoltage, voltageL1, running, temp, 
   );
 }
 
-function DetailPanel({ station, asset, vals, onClose, onCommand, cmdLoading, cmdMsg, operador, onIdentificar }: { station: any, asset: any, vals: Record<string,any>, onClose: () => void, onCommand: (id:string,action:string)=>void, cmdLoading: boolean, cmdMsg: {text:string,ok:boolean}|null, operador: string, onIdentificar: () => void }) {
+function DetailPanel({ station, asset, vals, indisponibilidade, onClose, onCommand, cmdLoading, cmdMsg, operador, onIdentificar }: { station: any, asset: any, vals: Record<string,any>, indisponibilidade: Indisponibilidade | null, onClose: () => void, onCommand: (id:string,action:string)=>void, cmdLoading: boolean, cmdMsg: {text:string,ok:boolean}|null, operador: string, onIdentificar: () => void }) {
   const v = (key: string) => vals?.[key]?.value;
   const fmt = (val: any, unit: string, dec = 0) => val != null ? Number(val).toFixed(dec) + (unit ? " " + unit : "") : "---";
   const isRunning = v("is_running");
@@ -90,8 +90,11 @@ function DetailPanel({ station, asset, vals, onClose, onCommand, cmdLoading, cmd
   const fuel = v("fuel_level");
   const temp = v("temperature");
   const color = running ? "#00ff41" : "#ffd700";
-  const motivoIndisponivel = station?.code ? FORA_DE_SERVICO[station.code] : undefined;
-  const indisponivel = motivoIndisponivel != null;
+  // Motivos calculados no PanelPage (manual ou automatico). Comando remoto so
+  // fica bloqueado na marcacao manual; na falha automatica o estado pode estar
+  // defasado e o operador precisa poder agir.
+  const indisponivel = indisponibilidade != null;
+  const comandoBloqueado = indisponibilidade?.manual === true;
   const Row = ({ label, val, color: c }: { label: string, val: string, color?: string }) => (
     <div className="flex justify-between items-center py-1 border-b border-green-900">
       <span className="text-green-600 text-xs">{label}</span>
@@ -105,7 +108,7 @@ function DetailPanel({ station, asset, vals, onClose, onCommand, cmdLoading, cmd
         {indisponivel && (
           <div className="mb-3 rounded px-3 py-2 text-xs font-bold"
             style={{ background: COR_INDISPONIVEL_FUNDO, border: `1px dashed ${COR_INDISPONIVEL}`, color: COR_INDISPONIVEL }}>
-            INDISPONIVEL: {motivoIndisponivel}
+            {"INDISPONIVEL: " + (indisponibilidade?.motivos ?? []).join("; ")}
           </div>
         )}
         <div className="flex items-center justify-between mb-4 pb-2 border-b border-green-800">
@@ -215,7 +218,7 @@ function DetailPanel({ station, asset, vals, onClose, onCommand, cmdLoading, cmd
         <div className="mb-3">
           <div className="text-xs text-green-600 mb-2 font-bold">COMANDO REMOTO</div>
           {cmdMsg && <div className={`text-xs mb-2 p-2 rounded ${cmdMsg.ok?"text-green-400 border border-green-800":"text-red-400 border border-red-800"}`}>{cmdMsg.text}</div>}
-          {indisponivel ? (
+          {comandoBloqueado ? (
             <div className="w-full py-2 rounded text-sm font-bold text-center"
               style={{background:"#0a0a0a",border:`1px dashed ${COR_INDISPONIVEL}`,color:COR_INDISPONIVEL}}>
               Comando remoto bloqueado: gerador indisponivel
@@ -305,6 +308,46 @@ const CODE_TO_TAG: Record<string,string> = { MR:"GE-MR",RD:"GE-RD",SP:"GE-SP",FR
 const FORA_DE_SERVICO: Record<string, string> = {
   RD: "Parada de emergencia acionada e disjuntor do GGD desligado desde 14/12/2026",
 };
+
+// Marcacao automatica: alarmes que impedem a partida. O titulo do alerta vem
+// do banco como "<descricao> - <TAG>"; casa se comecar por um destes itens,
+// ignorando acentos e maiusculas. Lista editavel.
+const ALARMES_INDISPONIVEL = [
+  "Emergencia Acionada",
+  "Falha na Partida do GMG",
+  "Sobrevelocidade",
+  "Pressao Baixa do Oleo",
+  "Pressao Baixa Oleo",
+  "Alta Temperatura Agua Critica",
+];
+
+// Indisponibilidade de uma estacao: motivos a mostrar e se veio da marcacao
+// manual (comando bloqueado) ou de falha lida (comando liberado).
+type Indisponibilidade = { motivos: string[]; manual: boolean };
+
+// Motivos de falha que impedem a partida, a partir dos alertas ativos e, no
+// DSE, dos vetores dse_di (entradas digitais A..H) e dse_flex (sensores
+// flexiveis A..D). Nesses vetores, 3 = shutdown e 4 = trip. Os vetores so
+// chegam pelo Realtime; sem eles, so os alertas contam.
+function motivosFalha(assetId: string | undefined, alerts: any[], leituras: Record<string, any> | undefined): string[] {
+  if (!assetId) return [];
+  const motivos: string[] = [];
+  const prefixos = ALARMES_INDISPONIVEL.map(normSub);
+  for (const al of alerts) {
+    if (String(al?.asset_id) !== String(assetId) || typeof al?.title !== "string") continue;
+    const titulo = normSub(al.title);
+    if (prefixos.some(p => titulo.startsWith(p))) motivos.push(al.title);
+  }
+  const di = leituras?.dse_di?.value;
+  if (Array.isArray(di)) di.forEach((x: any, i: number) => {
+    if ((x === 3 || x === 4) && i < 8) motivos.push(`Entrada digital ${"ABCDEFGH"[i]} em parada ou desarme`);
+  });
+  const flex = leituras?.dse_flex?.value;
+  if (Array.isArray(flex)) flex.forEach((x: any, i: number) => {
+    if ((x === 3 || x === 4) && i < 4) motivos.push(`Sensor flexivel ${"ABCD"[i]} em parada ou desarme`);
+  });
+  return Array.from(new Set(motivos));
+}
 
 
 
@@ -559,6 +602,31 @@ if (Array.isArray((brutas as any).dse_flex)) {
   const row1 = STATIONS.slice(0,12);
   const row2 = STATIONS.slice(12,25);
 
+  // Estado de cada estacao, calculado uma vez por render e usado pelo card e
+  // pelo DetailPanel. Precedencia: (a) FORA_DE_SERVICO = INDISPONIVEL manual;
+  // (b) sem comunicacao; (c) operando, mesmo com alarme; (d) parado com falha
+  // = INDISPONIVEL automatico; (e) parado.
+  const situacoes: Record<string, { running: boolean; noComm: boolean; indisp: Indisponibilidade | null }> = {};
+  for (const station of STATIONS) {
+    const assetId = getAssetByCode(station.code)?.id;
+    const voltL1 = assetId ? getVal(assetId, "voltage_l1") : undefined;
+    const isRunning = assetId ? getVal(assetId, "is_running") : undefined;
+    const running = isRunning != null ? isRunning > 0 : (voltL1 != null && voltL1 > 50);
+    const assetLatest = assetId ? latest[assetId] : undefined;
+    const timestamps = assetLatest ? Object.values(assetLatest).map((r: any) => new Date(r.timestamp + "Z").getTime()).filter((t) => !isNaN(t)) : [];
+    const lastReadingTime = timestamps.length > 0 ? Math.max(...timestamps) : null;
+    const noComm = !assetId || lastReadingTime === null || (Date.now() - lastReadingTime) > 10 * 60 * 1000;
+    const manual = FORA_DE_SERVICO[station.code];
+    let indisp: Indisponibilidade | null = null;
+    if (manual != null) {
+      indisp = { motivos: [manual], manual: true };
+    } else if (!noComm && !running) {
+      const motivos = motivosFalha(assetId, alerts, assetLatest);
+      if (motivos.length > 0) indisp = { motivos, manual: false };
+    }
+    situacoes[station.code] = { running, noComm, indisp };
+  }
+
   if (!auth) return (
     <div className="min-h-screen bg-black flex items-center justify-center font-mono" style={{background:"#050505"}}>
       <div className="border border-green-800 rounded p-8 w-80" style={{background:"#0a0a0a"}}>
@@ -644,14 +712,9 @@ if (Array.isArray((brutas as any).dse_flex)) {
               const voltL1=assetId?getVal(assetId,"voltage_l1"):undefined;
               const temp=assetId?getVal(assetId,"temperature"):undefined;
               const battery=assetId?getVal(assetId,"battery"):undefined;
-              const isRunning=assetId?getVal(assetId,"is_running"):undefined;
-              const running=isRunning!=null?isRunning>0:(voltL1!=null&&voltL1>50);
-              const assetLatest=assetId?latest[assetId]:undefined;
-              const timestamps=assetLatest?Object.values(assetLatest).map((r:any)=>new Date(r.timestamp+"Z").getTime()).filter((t)=>!isNaN(t)):[];
-              const lastReadingTime=timestamps.length>0?Math.max(...timestamps):null;
-              const noComm=!assetId||lastReadingTime===null||(Date.now()-lastReadingTime)>10*60*1000;
-              // Precedencia: indisponivel > sem comunicacao > operando > parado.
-              const indisponivel=FORA_DE_SERVICO[station.code]!=null;
+              // running, noComm e indisponibilidade vem de `situacoes` (precedencia la).
+              const {running,noComm,indisp}=situacoes[station.code];
+              const indisponivel=indisp!=null;
               const borderColor=indisponivel?COR_INDISPONIVEL:noComm?"#ffd700":running?"#ff3333":"#4488ff";
               const isStemac=STEMAC_CODES.has(station.code);
               const typeColor=isStemac?"#00bfff":"#ff8c00";
@@ -729,6 +792,7 @@ if (Array.isArray((brutas as any).dse_flex)) {
           station={selected.station}
           asset={selected.asset}
           vals={selected.asset?latest[selected.asset.id]||{}:{}}
+          indisponibilidade={situacoes[selected.station.code]?.indisp ?? null}
           onClose={()=>{setSelected(null);setCmdMsg(null);}}
           onCommand={enviarComando}
           operador={operador}
