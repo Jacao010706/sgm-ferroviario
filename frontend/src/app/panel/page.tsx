@@ -329,7 +329,7 @@ type Indisponibilidade = { motivos: string[]; manual: boolean };
 // DSE, dos vetores dse_di (entradas digitais A..H) e dse_flex (sensores
 // flexiveis A..D). Nesses vetores, 3 = shutdown e 4 = trip. Os vetores so
 // chegam pelo Realtime; sem eles, so os alertas contam.
-function motivosFalha(assetId: string | undefined, alerts: any[], leituras: Record<string, any> | undefined): string[] {
+function motivosFalha(code: string, assetId: string | undefined, alerts: any[], leituras: Record<string, any> | undefined): string[] {
   if (!assetId) return [];
   const motivos: string[] = [];
   const prefixos = ALARMES_INDISPONIVEL.map(normSub);
@@ -344,6 +344,9 @@ function motivosFalha(assetId: string | undefined, alerts: any[], leituras: Reco
   });
   const flex = leituras?.dse_flex?.value;
   if (Array.isArray(flex)) flex.forEach((x: any, i: number) => {
+    // Na RD o flexivel D e o tanque externo (ver tanqueAux): tanque baixo nao
+    // impede a partida, entao nao deixa o card INDISPONIVEL.
+    if (code === "RD" && i === 3) return;
     if ((x === 3 || x === 4) && i < 4) motivos.push(`Sensor flexivel ${"ABCD"[i]} em parada ou desarme`);
   });
   return Array.from(new Set(motivos));
@@ -621,7 +624,7 @@ if (Array.isArray((brutas as any).dse_flex)) {
     if (manual != null) {
       indisp = { motivos: [manual], manual: true };
     } else if (!noComm && !running) {
-      const motivos = motivosFalha(assetId, alerts, assetLatest);
+      const motivos = motivosFalha(station.code, assetId, alerts, assetLatest);
       if (motivos.length > 0) indisp = { motivos, manual: false };
     }
     situacoes[station.code] = { running, noComm, indisp };
